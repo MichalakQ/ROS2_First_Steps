@@ -1,38 +1,54 @@
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import BatteryState
+from std_msgs.msg import String
 
 
-# 1) Une classe qui hérite de Node
 class Monitor(Node):
     def __init__(self):
         super().__init__('monitor')
 
-        # 2) create_subscription : type du message, topic, callback, taille de file
+        # Subscriber : écoute la batterie
         self.subscription = self.create_subscription(
-            BatteryState,
-            '/robot/battery',
-            self.battery_callback,
-            10
-        )
+            BatteryState, '/robot/battery', self.battery_callback, 10)
 
-        self.get_logger().info('monitor démarré : écoute de /robot/battery')
+        # Publisher : envoie les alertes
+        self.alert_pub = self.create_publisher(String, '/robot/alert', 10)
 
-    # 3) La fonction callback, appelée à chaque message reçu
+        # État mémorisé, pour ne publier une alerte qu'au changement
+        self.battery_low = False
+
+        self.get_logger().info('monitor démarré : écoute /robot/battery, publie /robot/alert')
+
     def battery_callback(self, msg):
-        percentage = msg.percentage * 100.0   # BatteryState donne une valeur entre 0.0 et 1.0
+        percentage = msg.percentage * 100.0   # 0.0–1.0, converti en 0–100
 
         if percentage < 20.0:
             self.get_logger().warn(f'Batterie faible : {percentage:.1f} %')
         else:
             self.get_logger().info(f'Batterie : {percentage:.1f} %')
 
+        # Passage sous 20 % : alerte
+        if percentage < 20.0 and not self.battery_low:
+            self.battery_low = True
+            self.send_alert(f'BATTERIE FAIBLE : {percentage:.0f} %')
+
+        # Retour au-dessus de 20 % : fin d'alerte
+        elif percentage >= 20.0 and self.battery_low:
+            self.battery_low = False
+            self.send_alert(f'Batterie OK : {percentage:.0f} %')
+
+    def send_alert(self, text):
+        msg = String()
+        msg.data = text
+        self.alert_pub.publish(msg)
+        self.get_logger().warn(f'Alerte publiée sur /robot/alert : {text}')
+
 
 def main(args=None):
     rclpy.init(args=args)
     node = Monitor()
     try:
-        # 4) rclpy.spin : garde le nœud en vie et déclenche le callback
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
