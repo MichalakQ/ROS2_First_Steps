@@ -23,12 +23,22 @@
     .details { margin-top: 10px; font-size: 14px; color: #666; line-height: 1.5; }
     #map { margin-top: 12px; background: #f4f5f7; border-radius: 8px; }
     #alerts { padding-left: 18px; font-size: 14px; margin: 0; }
+
+    /* NOUVEAU : bouton Arrêt / Reprendre */
+    .stop-btn { margin-top: 20px; width: 100%; padding: 14px; font-size: 18px; font-weight: 700;
+                border: none; border-radius: 10px; cursor: pointer; color: #fff; background: #d93636; }
+    .stop-btn.resume { background: #2e9e4f; }
+    .stop-btn:disabled { background: #aaa; cursor: not-allowed; }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>🤖 Fake Robot</h1>
     <span id="status" class="status wait">Connexion en cours…</span>
+
+    <!-- NOUVEAU : commande et retour d'état -->
+    <button id="stop-btn" class="stop-btn" disabled>⏹ Arrêt</button>
+    <div id="robot-state" class="details">État du robot : inconnu</div>
 
     <h2>🔋 Batterie</h2>
     <div id="percent" class="percent">-- %</div>
@@ -46,17 +56,39 @@
   <script>
     // ---------- Connexion à rosbridge ----------
     var statusEl = document.getElementById('status');
+    var stopBtn  = document.getElementById('stop-btn');      // NOUVEAU
+    var stateEl  = document.getElementById('robot-state');   // NOUVEAU
+
     function setStatus(text, cls) {
       statusEl.textContent = text;
       statusEl.className = 'status ' + cls;
     }
 
     var ros = new ROSLIB.Ros({ url: 'ws://localhost:9090' });
-    ros.on('connection', function () { setStatus('Connecté à rosbridge', 'ok'); });
-    ros.on('error',      function () { setStatus('Erreur de connexion', 'error'); });
+    ros.on('connection', function () {
+      setStatus('Connecté à rosbridge', 'ok');
+      stopBtn.disabled = false;                               // NOUVEAU : bouton actif si connecté
+    });
+    ros.on('error', function () { setStatus('Erreur de connexion', 'error'); });
     ros.on('close', function () {
       setStatus('Déconnecté – nouvelle tentative…', 'wait');
+      stopBtn.disabled = true;                                // NOUVEAU : bouton grisé si déconnecté
+      stateEl.textContent = 'État du robot : inconnu';
       setTimeout(function () { ros.connect('ws://localhost:9090'); }, 3000);
+    });
+
+    // ---------- NOUVEAU : commande d'arrêt (page vers robot) ----------
+    var stopAsked = false;
+
+    var stopTopic = new ROSLIB.Topic({
+      ros: ros, name: '/robot/stop', messageType: 'std_msgs/msg/Bool'
+    });
+
+    stopBtn.addEventListener('click', function () {
+      stopAsked = !stopAsked;
+      stopTopic.publish(new ROSLIB.Message({ data: stopAsked }));
+      stopBtn.textContent = stopAsked ? '▶ Reprendre' : '⏹ Arrêt';
+      stopBtn.classList.toggle('resume', stopAsked);
     });
 
     // ---------- Batterie ----------
@@ -109,6 +141,10 @@
         'Vitesse : ' + t.linear.x.toFixed(2) + ' m/s, rotation ' + t.angular.z.toFixed(2) + ' rad/s';
       ctx.fillStyle = '#2e6be6';
       ctx.fillRect(150 + p.x * SCALE - 1.5, 150 - p.y * SCALE - 1.5, 3, 3);
+
+      // NOUVEAU : retour d'état, basé sur ce que le robot dit faire
+      var moving = Math.abs(t.linear.x) > 0.001 || Math.abs(t.angular.z) > 0.001;
+      stateEl.textContent = 'État du robot : ' + (moving ? '🟢 en mouvement' : '🔴 à l\'arrêt');
     });
   </script>
 </body>
