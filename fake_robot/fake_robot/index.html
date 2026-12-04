@@ -2,121 +2,113 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <title>Fake Robot – Batterie</title>
+  <title>Fake Robot – Télémétrie</title>
   <script src="https://cdn.jsdelivr.net/npm/roslib@1.4.1/build/roslib.min.js"></script>
   <style>
     body { font-family: system-ui, sans-serif; background: #f4f5f7; color: #222;
-           display: flex; justify-content: center; padding-top: 60px; }
+           display: flex; justify-content: center; padding: 40px 0; }
     .card { background: #fff; border-radius: 12px; padding: 28px 36px; width: 360px;
             box-shadow: 0 2px 10px rgba(0,0,0,.08); }
-    h1 { font-size: 20px; margin: 0 0 20px; }
+    h1 { font-size: 20px; margin: 0 0 16px; }
+    h2 { font-size: 17px; margin: 28px 0 10px; }
     .status { display: inline-block; padding: 4px 10px; border-radius: 20px;
               font-size: 14px; font-weight: 600; }
     .status.ok    { background: #e3f6e8; color: #1e7b34; }
     .status.wait  { background: #fff4d6; color: #8a6100; }
     .status.error { background: #fde4e4; color: #a51d1d; }
-    .percent { font-size: 56px; font-weight: 700; margin: 24px 0 8px; }
+    .percent { font-size: 56px; font-weight: 700; margin: 20px 0 8px; }
     .bar { height: 18px; background: #e6e8eb; border-radius: 9px; overflow: hidden; }
     .fill { height: 100%; width: 0%; background: #2e9e4f; transition: width .4s, background .4s; }
     .fill.low { background: #d93636; }
-    .details { margin-top: 14px; font-size: 14px; color: #666; }
-    .warning { margin-top: 14px; color: #a51d1d; font-weight: 600; display: none; }
+    .details { margin-top: 10px; font-size: 14px; color: #666; line-height: 1.5; }
+    #map { margin-top: 12px; background: #f4f5f7; border-radius: 8px; }
+    #alerts { padding-left: 18px; font-size: 14px; margin: 0; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>🔋 Batterie du robot</h1>
+    <h1>🤖 Fake Robot</h1>
     <span id="status" class="status wait">Connexion en cours…</span>
 
+    <h2>🔋 Batterie</h2>
     <div id="percent" class="percent">-- %</div>
     <div class="bar"><div id="fill" class="fill"></div></div>
-    <div id="details" class="details">En attente de données sur /robot/battery</div>
-    <div id="warning" class="warning">⚠️ Batterie faible (moins de 20 %)</div>
-        <h1 style="margin-top:28px">🧭 Position et vitesse</h1>
-    <div class="details" id="odom">En attente de /robot/odom…</div>
-    <canvas id="map" width="300" height="300"
-            style="margin-top:12px; background:#f4f5f7; border-radius:8px"></canvas>
-</div>
+    <div id="battery-details" class="details">En attente de /robot/battery…</div>
+
+    <h2>🚨 Alertes</h2>
+    <ul id="alerts"><li style="color:#888">Aucune alerte</li></ul>
+
+    <h2>🧭 Position et vitesse</h2>
+    <div id="odom" class="details">En attente de /robot/odom…</div>
+    <canvas id="map" width="300" height="300"></canvas>
+  </div>
 
   <script>
-    var statusEl  = document.getElementById('status');
-    var percentEl = document.getElementById('percent');
-    var fillEl    = document.getElementById('fill');
-    var detailsEl = document.getElementById('details');
-    var warningEl = document.getElementById('warning');
-
+    // ---------- Connexion à rosbridge ----------
+    var statusEl = document.getElementById('status');
     function setStatus(text, cls) {
       statusEl.textContent = text;
       statusEl.className = 'status ' + cls;
     }
 
-    // 1) Connexion à rosbridge
     var ros = new ROSLIB.Ros({ url: 'ws://localhost:9090' });
-
-    ros.on('connection', function () {
-      setStatus('Connecté à rosbridge', 'ok');
-    });
-
-    ros.on('error', function () {
-      setStatus('Erreur de connexion', 'error');
-    });
-
+    ros.on('connection', function () { setStatus('Connecté à rosbridge', 'ok'); });
+    ros.on('error',      function () { setStatus('Erreur de connexion', 'error'); });
     ros.on('close', function () {
       setStatus('Déconnecté – nouvelle tentative…', 'wait');
       setTimeout(function () { ros.connect('ws://localhost:9090'); }, 3000);
     });
 
-    // 2) Déclaration du topic
+    // ---------- Batterie ----------
+    var percentEl = document.getElementById('percent');
+    var fillEl    = document.getElementById('fill');
+    var batDetEl  = document.getElementById('battery-details');
+
     var batteryTopic = new ROSLIB.Topic({
-      ros: ros,
-      name: '/robot/battery',
-      messageType: 'sensor_msgs/msg/BatteryState'
+      ros: ros, name: '/robot/battery', messageType: 'sensor_msgs/msg/BatteryState'
     });
-
-    // 3) Abonnement
     batteryTopic.subscribe(function (msg) {
-      var pct = msg.percentage * 100;   // BatteryState : valeur entre 0.0 et 1.0
-
+      var pct = msg.percentage * 100;
       percentEl.textContent = pct.toFixed(1) + ' %';
       fillEl.style.width = pct + '%';
-      detailsEl.textContent = 'Tension : ' + msg.voltage.toFixed(2) + ' V';
-
-      var low = pct < 20;
-      fillEl.classList.toggle('low', low);
-      warningEl.style.display = low ? 'block' : 'none';
+      fillEl.classList.toggle('low', pct < 20);
+      batDetEl.textContent = 'Tension : ' + msg.voltage.toFixed(2) + ' V';
     });
-        // --- Odométrie ---
+
+    // ---------- Alertes (publiées par monitor) ----------
+    var alertsEl = document.getElementById('alerts');
+    var firstAlert = true;
+
+    var alertTopic = new ROSLIB.Topic({
+      ros: ros, name: '/robot/alert', messageType: 'std_msgs/msg/String'
+    });
+    alertTopic.subscribe(function (msg) {
+      if (firstAlert) { alertsEl.innerHTML = ''; firstAlert = false; }
+      var li = document.createElement('li');
+      li.textContent = new Date().toLocaleTimeString('fr-FR') + ' : ' + msg.data;  // textContent, jamais innerHTML
+      li.style.color = msg.data.indexOf('FAIBLE') !== -1 ? '#a51d1d' : '#1e7b34';
+      alertsEl.insertBefore(li, alertsEl.firstChild);
+      while (alertsEl.children.length > 10) { alertsEl.removeChild(alertsEl.lastChild); }
+    });
+
+    // ---------- Odométrie ----------
     var odomEl = document.getElementById('odom');
-    var canvas = document.getElementById('map');
-    var ctx = canvas.getContext('2d');
-    var SCALE = 40;   // 1 mètre = 40 pixels
+    var ctx = document.getElementById('map').getContext('2d');
+    var SCALE = 40;   // 1 m = 40 px
 
     var odomTopic = new ROSLIB.Topic({
-      ros: ros,
-      name: '/robot/odom',
-      messageType: 'nav_msgs/msg/Odometry',
-      throttle_rate: 200   // rosbridge envoie au plus 1 message toutes les 200 ms
+      ros: ros, name: '/robot/odom', messageType: 'nav_msgs/msg/Odometry', throttle_rate: 200
     });
-
     odomTopic.subscribe(function (msg) {
-      var p = msg.pose.pose.position;
-      var q = msg.pose.pose.orientation;
-      var t = msg.twist.twist;
-
-      // Quaternion converti en cap (rotation à plat uniquement)
+      var p = msg.pose.pose.position, q = msg.pose.pose.orientation, t = msg.twist.twist;
       var yaw = 2 * Math.atan2(q.z, q.w);
-      var capDeg = ((yaw * 180 / Math.PI) % 360 + 360) % 360;
-
+      var cap = ((yaw * 180 / Math.PI) % 360 + 360) % 360;
       odomEl.innerHTML =
         'Position : x = ' + p.x.toFixed(2) + ' m, y = ' + p.y.toFixed(2) + ' m<br>' +
-        'Cap : ' + capDeg.toFixed(0) + '°<br>' +
+        'Cap : ' + cap.toFixed(0) + '°<br>' +
         'Vitesse : ' + t.linear.x.toFixed(2) + ' m/s, rotation ' + t.angular.z.toFixed(2) + ' rad/s';
-
-      // Trace de la trajectoire (l'axe y du canvas pointe vers le bas, d'où le signe -)
-      var px = canvas.width / 2 + p.x * SCALE;
-      var py = canvas.height / 2 - p.y * SCALE;
       ctx.fillStyle = '#2e6be6';
-      ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+      ctx.fillRect(150 + p.x * SCALE - 1.5, 150 - p.y * SCALE - 1.5, 3, 3);
     });
   </script>
 </body>
